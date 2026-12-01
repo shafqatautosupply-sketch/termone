@@ -55,6 +55,7 @@ static int cbMoveCursor(VTermPos pos, VTermPos oldpos, int visible, void *user);
 static int cbSetProp(VTermProp prop, VTermValue *val, void *user);
 static int cbBell(void *user);
 static int cbPushLine(int cols, const VTermScreenCell *cells, void *user);
+static int cbPushLine4(int cols, const VTermScreenCell *cells, bool continuation, void *user);
 static int cbPopLine(int cols, VTermScreenCell *cells, void *user);
 static int cbSbClear(void *user);
 static void cbOutput(const char *s, size_t len, void *user);
@@ -69,6 +70,7 @@ static const VTermScreenCallbacks kScreenCallbacks = {
     .sb_pushline = cbPushLine,
     .sb_popline  = cbPopLine,
     .sb_clear    = cbSbClear,
+    .sb_pushline4 = cbPushLine4,
 };
 
 #define SELF(u) ((__bridge TerminalSession *)(u))
@@ -101,6 +103,7 @@ static const VTermScreenCallbacks kScreenCallbacks = {
         _screen = vterm_obtain_screen(_vt);
         vterm_screen_enable_altscreen(_screen, 1);
         vterm_screen_set_callbacks(_screen, &kScreenCallbacks, (__bridge void *)self);
+        vterm_screen_callbacks_has_pushline4(_screen);   /* tells us which scrollback lines were soft-wrapped */
         vterm_screen_set_damage_merge(_screen, VTERM_DAMAGE_ROW);
         vterm_output_set_callback(_vt, cbOutput, (__bridge void *)self);
         vterm_screen_reset(_screen, 1);
@@ -207,13 +210,27 @@ static int cbSetProp(VTermProp prop, VTermValue *val, void *user)
 
 static int cbBell(void *user) { return 1; }
 
-static int cbPushLine(int cols, const VTermScreenCell *cells, void *user)
+/* Each scrollback blob is VTermScreenCell[cols] followed by one extra byte: 1 if the line is a
+ * soft-wrap continuation of the previous line (so copy can join it without a line break). */
+static int pushScrollback(TerminalSession *s, int cols, const VTermScreenCell *cells, BOOL continuation)
 {
-    TerminalSession *s = SELF(user);
-    [s->_scrollback addObject:[NSData dataWithBytes:cells length:sizeof(VTermScreenCell) * cols]];
+    NSMutableData *d = [NSMutableData dataWithBytes:cells length:sizeof(VTermScreenCell) * cols];
+    unsigned char flag = continuation ? 1 : 0;
+    [d appendBytes:&flag length:1];
+    [s->_scrollback addObject:d];
     if ([s->_scrollback count] > MAX_SCROLLBACK + 100)
         [s->_scrollback removeObjectsInRange:NSMakeRange(0, 100)];
     return 1;
+}
+
+static int cbPushLine(int cols, const VTermScreenCell *cells, void *user)
+{
+    return pushScrollback(SELF(user), cols, cells, NO);
+}
+
+static int cbPushLine4(int cols, const VTermScreenCell *cells, bool continuation, void *user)
+{
+    return pushScrollback(SELF(user), cols, cells, continuation ? YES : NO);
 }
 
 static int cbPopLine(int cols, VTermScreenCell *cells, void *user)
@@ -265,6 +282,23 @@ static void cbOutput(const char *s, size_t len, void *user)
     NSData *d = [_scrollback objectAtIndex:index];
     *cols = (int)([d length] / sizeof(VTermScreenCell));
     return (const VTermScreenCell *)[d bytes];
+}
+
+/* YES if the absolute line (scrollback first, then screen rows) is a soft-wrapped continuation of the line above it. */
+- (BOOL)isContinuationLine:(NSInteger)absLine
+{
+    NSInteger sb = (NSInteger)[_scrollback count];
+    if (absLine < 0) return NO;
+    if (absLine >= sb) {
+        int row = (int)(absLine - sb);
+        if (row >= _rows) return NO;
+        const VTermLineInfo *info = vterm_state_get_lineinfo(vterm_obtain_state(_vt), row);
+        return (info && info->continuation) ? YES : NO;
+    }
+    NSData *d = [_scrollback objectAtIndex:(NSUInteger)absLine];
+    NSUInteger len = [d length];
+    if (len % sizeof(VTermScreenCell) != 1) return NO;
+    return ((const unsigned char *)[d bytes])[len - 1] ? YES : NO;
 }
 
 - (NSString *)screenText

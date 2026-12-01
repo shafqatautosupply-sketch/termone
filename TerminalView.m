@@ -790,6 +790,12 @@ static BOOL isBlankCell(const VTermScreenCell *c) { return c->chars[0] == 0 || c
         int c0 = (l == _selStartLine) ? _selStartCol : 0;
         int c1 = (l == _selEndLine) ? _selEndCol : cols - 1;
         if (c1 >= cols) c1 = cols - 1;
+        BOOL joinNext = (l < _selEndLine) && [_session isContinuationLine:l + 1];
+        if (joinNext) {
+            /* Never-written cells at the end of a wrapped row (e.g. a wide glyph that did not fit
+             * and moved to the next row) are padding, not text: do not turn them into spaces. */
+            while (c1 > c0 && buf[c1].chars[0] == 0) c1--;
+        }
         NSMutableString *line = [NSMutableString string];
         for (c = c0; c <= c1; c++) {
             uint32_t cp = buf[c].chars[0];
@@ -802,10 +808,14 @@ static BOOL isBlankCell(const VTermScreenCell *c) { return c->chars[0] == 0 || c
                 if (ch) [line appendString:ch];
             }
         }
-        while ([line length] > 0 && [line characterAtIndex:[line length] - 1] == ' ')   /* trim trailing blanks */
-            [line deleteCharactersInRange:NSMakeRange([line length] - 1, 1)];
+        /* A row that soft-wrapped into the next one is one logical line: keep its trailing cells and
+         * join it to the next row with nothing in between (no padding spaces, no newline). */
+        if (!joinNext) {
+            while ([line length] > 0 && [line characterAtIndex:[line length] - 1] == ' ')   /* trim trailing blanks */
+                [line deleteCharactersInRange:NSMakeRange([line length] - 1, 1)];
+        }
         [out appendString:line];
-        if (l < _selEndLine) [out appendString:@"\n"];
+        if (l < _selEndLine && !joinNext) [out appendString:@"\n"];
     }
     return out;
 }

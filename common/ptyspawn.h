@@ -12,6 +12,7 @@
 #include <sys/types.h>
 #include <sys/ioctl.h>
 #include <termios.h>
+#include <signal.h>
 
 /* Setuid-root helper used when the app itself (running as mobile) is asked for a root shell. */
 #define T6_ROOT_HELPER "/usr/libexec/term6root"
@@ -89,6 +90,13 @@ static pid_t t6_spawn(int *master, const char *shell, int cols, int rows, int as
 
     pid_t pid = forkpty(master, NULL, NULL, &ws);
     if (pid == 0) {
+        /* The parent ignores SIGPIPE (and used to ignore SIGCHLD); ignored signals survive exec(),
+         * so give the shell and its children default dispositions and an empty signal mask. */
+        sigset_t none;
+        signal(SIGPIPE, SIG_DFL);
+        signal(SIGCHLD, SIG_DFL);
+        sigemptyset(&none);
+        sigprocmask(SIG_SETMASK, &none, NULL);
         if (viaHelper) {
             char *hargv[] = { (char *)"term6root", shellbuf, argv0, NULL };
             execve(T6_ROOT_HELPER, hargv, envp);              /* helper becomes root, then execs the shell */

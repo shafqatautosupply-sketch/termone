@@ -49,6 +49,7 @@
 - (BOOL)getCell:(VTermScreenCell *)cell row:(int)row col:(int)col;
 /* Scrollback line 0 is the oldest. The pointer stays valid until the next input is processed. */
 - (const VTermScreenCell *)scrollbackLine:(NSUInteger)index cols:(int *)cols;
+- (BOOL)isContinuationLine:(NSInteger)absLine;   /* line is a soft-wrap continuation of the previous one */
 - (NSString *)screenText;
 
 + (BOOL)daemonReachable;
