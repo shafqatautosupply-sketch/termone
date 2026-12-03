@@ -6,6 +6,7 @@
 #include <sys/socket.h>
 #include <sys/un.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <unistd.h>
 #include <fcntl.h>
 #include <errno.h>
@@ -483,6 +484,8 @@ static void cbOutput(const char *s, size_t len, void *user)
             [self flushWrites];
         } else if (_pid > 0) {
             kill(_pid, SIGHUP);
+            waitpid(_pid, NULL, WNOHANG);
+            _pid = 0;
         }
     }
     [self teardownTransport];
@@ -512,6 +515,8 @@ static void cbOutput(const char *s, size_t len, void *user)
             [self flushWrites];
         } else if (_pid > 0) {
             kill(_pid, SIGHUP);
+            waitpid(_pid, NULL, WNOHANG);
+            _pid = 0;
         }
     }
     [self teardownTransport];
